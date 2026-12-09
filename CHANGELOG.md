@@ -4,6 +4,12 @@ All notable changes to `record-api` will be documented in this file.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-10
+
+### Fixed
+- Bulk writes called `beforeUpdate` and `beforeDelete` with a bare id as the third argument, where the single-record endpoints pass the context array. A hook typed `array $context` (the documented signature) failed with a `TypeError`, so `bulk/update`, `bulk/delete`, `bulk/upsert` and the `update`, `delete` and `upsert` items of `POST /{table}/bulk` returned `500`. They now pass `['id' => …, '<tenant column>' => …]`, plus `'item' => <row>` for updates. The row is still passed as a fourth argument to `beforeUpdate`, so hooks written against the old arguments that read it keep working; a hook that used the third argument as the id must read `$context['id']`.
+- `POST /{table}/bulk` rolled back only on an `Exception`: a PHP `Error` (such as a `TypeError`) thrown inside the batch left its database transaction open. It now rolls back on any `Throwable`, like `bulk/update` and `bulk/delete`.
+
 ## [1.3.0] - 2026-11-03
 
 ### Added

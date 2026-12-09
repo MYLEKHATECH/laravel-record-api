@@ -568,7 +568,7 @@ Every hook is called as `ProductHooks::method(Request $request, string $table, a
 |------|-------|-----------------|
 | `beforeRead` / `afterRead` | list and show | `type` (`index` or `show`), `id` (show), tenant column; after list also `data`, `filters` |
 | `beforeCreate` | before INSERT | tenant column |
-| `beforeUpdate` | before UPDATE | `id`, tenant column |
+| `beforeUpdate` | before UPDATE | `id`, tenant column; on bulk paths also `item` (the row) |
 | `beforeDelete` / `beforeRestore` | before DELETE / RESTORE | `id`, tenant column, `record` (the current row) |
 | `afterCreate` / `afterUpdate` / `afterDelete` / `afterRestore` | after the write | `id`, `payload` or `record`, and the result flags (`updated`, `deleted`, …) |
 

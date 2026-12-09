@@ -997,7 +997,12 @@ Additional arguments depend on the event/endpoint. Common patterns:
 - `afterDelete` (single): `[$request, $table, ['id' => mixed, 'tenant_id' => mixed, 'record' => ?object, 'soft_deleted' => bool, 'response' => JsonResponse]]`
 - `beforeRestore` (single): `[$request, $table, ['id' => mixed, 'tenant_id' => mixed, 'record' => ?object]]`
 - `afterRestore` (single): `[$request, $table, ['id' => mixed, 'tenant_id' => mixed, 'record' => ?object, 'restored' => int, 'response' => JsonResponse]]`
-- Bulk endpoints may pass different params per item (e.g. `[$request, $table, $item]`, `[$request, $table, $id, $item]`, `[$request, $table, $id]`)
+- Bulk endpoints call the per-item hooks with the same context array as the single-record endpoints:
+  - `beforeCreate`: `[$request, $table, $item]`
+  - `beforeUpdate`: `[$request, $table, ['id' => mixed, 'tenant_id' => mixed, 'item' => array], $item]` (the row is also passed as a fourth argument, as before 1.3.1)
+  - `beforeDelete`: `[$request, $table, ['id' => mixed, 'tenant_id' => mixed]]`
+
+  Before 1.3.1 the bulk paths passed a bare `$id` as the third argument, so a hook typed `array $context` failed with a `500`.
 
 Return values:
 
@@ -2298,6 +2303,8 @@ A single bulk request accepts at most `bulk_max` records (`config/record.php`, d
 - **Validation**: Table-level validators (`createValidator`, `updateValidator`, `deleteValidator`) are currently **not** automatically applied to bulk operations. You should validate your payload before sending.
 - **Triggers**: Table-level triggers (`beforeCreate`, `afterCreate`, `beforeUpdate`, `afterUpdate`, `beforeDelete`, `afterDelete`) **are executed** for each individual item in the bulk batch.
   - This allows you to maintain consistent business logic (e.g., setting default values, syncing with external systems) regardless of whether a record is created individually or in bulk.
+  - `beforeUpdate` and `beforeDelete` receive the same `$context` array as `PUT /{table}/{id}` and `DELETE /{table}/{id}` (`id`, the tenant column; `item` for updates). See "Trigger arguments" above.
+- **Errors**: a batch runs in one transaction. Any exception or PHP `Error` thrown by a trigger or a write rolls the whole batch back and returns `500`; no transaction is left open.
 
 ### Legacy Bulk Operation
 

@@ -115,7 +115,7 @@ trait HasBulkOperations
                     if (null === $existingId) {
                         $this->runBulkBeforeCreate($request, $table, $tableSchema, $item);
                     } else {
-                        $this->runBulkBeforeUpdate($request, $table, $tableSchema, $existingId, $item);
+                        $this->runBulkBeforeUpdate($request, $table, $tableSchema, $existingId, $item, $tenantId);
                     }
 
                     $result = $this->recordService->bulkUpsertRecord($request, $table, [$item], $tenantId, $matchOn);
@@ -298,7 +298,7 @@ trait HasBulkOperations
                     $id = $item[$pk];
                     unset($item[$pk]);
 
-                    $this->runBulkBeforeUpdate($request, $table, $tableSchema, $id, $item);
+                    $this->runBulkBeforeUpdate($request, $table, $tableSchema, $id, $item, $tenantId);
 
                     $result      = $this->recordService->updateRecord(table: $table, id: $id, payload: $item, tenantId: $tenantId);
                     $updateCount = $result['updated'];
@@ -416,12 +416,12 @@ trait HasBulkOperations
                 foreach ($idsToDelete as $idToDelete) {
                     $this->recordService->executeGlobalTrigger(
                         hook: 'beforeDelete',
-                        params: [$request, $table, $idToDelete]
+                        params: [$request, $table, $this->recordService->bulkHookContext($idToDelete, $tenantId)]
                     );
 
                     $this->recordService->executeTableTrigger(
                         trigger: $tableSchema->beforeDelete ?? null,
-                        params: [$request, $table, $idToDelete]
+                        params: [$request, $table, $this->recordService->bulkHookContext($idToDelete, $tenantId)]
                     );
 
                     $result      = $this->recordService->deleteRecord(table: $table, id: $idToDelete, tenantId: $tenantId);
@@ -496,7 +496,7 @@ trait HasBulkOperations
     /**
      * Run the default validation and before-update hooks of one bulk-update row.
      */
-    private function runBulkBeforeUpdate(Request $request, string $table, RecordTableType $tableSchema, mixed $id, array $item): void
+    private function runBulkBeforeUpdate(Request $request, string $table, RecordTableType $tableSchema, mixed $id, array $item, mixed $tenantId = null): void
     {
         if (
             RecordConfigService::defaultValidationEnabled()
@@ -513,12 +513,12 @@ trait HasBulkOperations
 
         $this->recordService->executeGlobalTrigger(
             hook: 'beforeUpdate',
-            params: [$request, $table, $id, $item]
+            params: [$request, $table, $this->recordService->bulkHookContext($id, $tenantId, $item), $item]
         );
 
         $this->recordService->executeTableTrigger(
             trigger: $tableSchema->beforeUpdate ?? null,
-            params: [$request, $table, $id, $item]
+            params: [$request, $table, $this->recordService->bulkHookContext($id, $tenantId, $item), $item]
         );
     }
 }
