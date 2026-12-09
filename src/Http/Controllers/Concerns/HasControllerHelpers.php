@@ -236,26 +236,31 @@ trait HasControllerHelpers
 
     private function runTableValidators(mixed $validatorConfig, Request $request, ?string $id): ?JsonResponse
     {
-        $validators = $this->resolveValidatorConfigs($validatorConfig);
+        $errors = $this->tableValidatorErrors($validatorConfig, $request, $id);
 
-        foreach ($validators as $index => $validatorItem) {
-            if (is_callable($validatorItem)) {
-                $validator = $this->invokeValidatorCallable($validatorItem, $request, $id);
-                if ($validator->fails()) {
-                    return RecordApiResponseService::errorWrapped('Validation failed', RecordApiJsonResponseEnum::VALIDATION_ERROR->value, $validator->errors()->toArray());
-                }
+        return [] === $errors
+            ? null
+            : RecordApiResponseService::errorWrapped('Validation failed', RecordApiJsonResponseEnum::VALIDATION_ERROR->value, $errors);
+    }
 
-                continue;
-            }
+    /**
+     * The errors of the first failing table validator, or [] when every validator passes.
+     *
+     * @return array<string, list<string>>
+     */
+    private function tableValidatorErrors(mixed $validatorConfig, Request $request, ?string $id): array
+    {
+        foreach ($this->resolveValidatorConfigs($validatorConfig) as $index => $validatorItem) {
+            $validator = is_callable($validatorItem)
+                ? $this->invokeValidatorCallable($validatorItem, $request, $id)
+                : $this->invokeValidationType($this->resolveValidationType($validatorItem, $index), $request, $id);
 
-            $config = $this->resolveValidationType($validatorItem, $index);
-            $validator = $this->invokeValidationType($config, $request, $id);
             if ($validator->fails()) {
-                return RecordApiResponseService::errorWrapped('Validation failed', RecordApiJsonResponseEnum::VALIDATION_ERROR->value, $validator->errors()->toArray());
+                return $validator->errors()->toArray();
             }
         }
 
-        return null;
+        return [];
     }
 
     private function resolveValidatorConfigs(mixed $validatorConfig): array

@@ -81,6 +81,13 @@ return [
     // Maximum items per bulk operation
     'bulk_max' => 1000,
 
+    // Run each table's createValidator / updateValidator / deleteValidator on every row of the bulk routes
+    // (bulk, bulk/create, bulk/update, bulk/delete, bulk/upsert, sync or async), before anything is written or
+    // queued; a failing row refuses the whole batch with 422. Off by default for compatibility: with it off the
+    // bulk routes skip the table validators, so rules that live only in them (tenant-scoped `exists` checks,
+    // delete guards) do not hold on bulk writes. Turn it on.
+    'bulk_table_validators' => env('RECORD_BULK_TABLE_VALIDATORS', false),
+
     // Cache configuration
     'cache' => [
         // Enable/disable caching globally for the Records API

@@ -533,7 +533,7 @@ new RecordSpatiePermissionType(name: 'roles', type: 'roles', guardName: 'api')
 
 Run before create / update / delete. Return a Laravel `Validator` instance (closures are fine).
 Failure → `error_code: 10004`, HTTP 422.
-Bulk endpoints run the default schema validation and the before-hooks per row, but not `createValidator` / `updateValidator`.
+Bulk endpoints run the default schema validation and the before-hooks per row. They run `createValidator` / `updateValidator` / `deleteValidator` per row only when `config('record.bulk_table_validators')` is on (a failing row refuses the whole batch with 422, errors keyed `items.{index}.{field}`); with it off (the default) bulk writes skip the table validators entirely, so turn it on.
 
 Signature: `fn(Request $request, $id): \Illuminate\Validation\Validator` (`$id` is `null` on create)
 

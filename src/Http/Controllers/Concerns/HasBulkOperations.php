@@ -6,6 +6,7 @@ use Exception;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\InputBag;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Mylekha\RecordApi\Enums\RecordApiJsonResponseEnum;
@@ -42,11 +43,15 @@ trait HasBulkOperations
                 return $tenantError;
             }
 
+            $this->validateBulkRows($request, $table, $tableSchema, $this->mixedBulkItems($request), 'mixed', $tenantId, $legacyAction);
+
             $result = $this->recordService->bulkRecord($request, $table, $tenantId, $legacyAction);
 
             return RecordApiResponseService::successWrapped($result['data'], $result['meta']);
         } catch (RecordNotFoundException $e) {
             return RecordApiResponseService::errorWrapped($e->getMessage(), RecordApiJsonResponseEnum::NOT_FOUND->value);
+        } catch (ValidationException $e) {
+            return RecordApiResponseService::errorWrapped('Validation failed', RecordApiJsonResponseEnum::VALIDATION_ERROR->value, $e->errors());
         } catch (HttpResponseException $e) {
             return $e->getResponse();
         } catch (Exception $e) {
@@ -105,6 +110,8 @@ trait HasBulkOperations
                     }
                 }
             }
+
+            $this->validateBulkRows($request, $table, $tableSchema, $items, 'upsert', $tenantId, matchOn: $matchOn);
 
             // Each row is a create or an update: run that write's hooks and validators, then write
             // the row before checking the next one so triggers see the rows written before it.
@@ -175,6 +182,8 @@ trait HasBulkOperations
             if ($tenantError instanceof JsonResponse) {
                 return $tenantError;
             }
+
+            $this->validateBulkRows($request, $table, $tableSchema, $items, 'create', $tenantId);
 
             if ($request->boolean('async') || $request->header('X-Async-Process')) {
                 return $this->dispatchAsyncBulk($request, $table, 'create', $items, $tenantId);
@@ -272,6 +281,8 @@ trait HasBulkOperations
             if ($tenantError instanceof JsonResponse) {
                 return $tenantError;
             }
+
+            $this->validateBulkRows($request, $table, $tableSchema, $items, 'update', $tenantId);
 
             if ($request->boolean('async') || $request->header('X-Async-Process')) {
                 return $this->dispatchAsyncBulk($request, $table, 'update', $items, $tenantId);
@@ -404,6 +415,8 @@ trait HasBulkOperations
 
             $idsToDelete = array_unique($idsToDelete);
 
+            $this->validateBulkRows($request, $table, $tableSchema, $items, 'delete', $tenantId);
+
             if ($request->boolean('async') || $request->header('X-Async-Process')) {
                 $formattedItems = array_map(fn ($id): array => [$pk => $id], $idsToDelete);
                 return $this->dispatchAsyncBulk($request, $table, 'delete', $formattedItems, $tenantId);
@@ -414,14 +427,17 @@ trait HasBulkOperations
 
             return $this->withinTransaction(function () use ($request, $table, $idsToDelete, $tenantId, $tableSchema, $pk, &$deletedData, &$affected): JsonResponse {
                 foreach ($idsToDelete as $idToDelete) {
+                    $deleteContext = $this->recordService->bulkHookContext($idToDelete, $tenantId)
+                        + ['record' => $this->recordService->fetchRawRecord($table, $idToDelete, $tenantId)];
+
                     $this->recordService->executeGlobalTrigger(
                         hook: 'beforeDelete',
-                        params: [$request, $table, $this->recordService->bulkHookContext($idToDelete, $tenantId)]
+                        params: [$request, $table, $deleteContext]
                     );
 
                     $this->recordService->executeTableTrigger(
                         trigger: $tableSchema->beforeDelete ?? null,
-                        params: [$request, $table, $this->recordService->bulkHookContext($idToDelete, $tenantId)]
+                        params: [$request, $table, $deleteContext]
                     );
 
                     $result      = $this->recordService->deleteRecord(table: $table, id: $idToDelete, tenantId: $tenantId);
@@ -520,5 +536,117 @@ trait HasBulkOperations
             trigger: $tableSchema->beforeUpdate ?? null,
             params: [$request, $table, $this->recordService->bulkHookContext($id, $tenantId, $item), $item]
         );
+    }
+
+    /**
+     * Run the table's createValidator / updateValidator / deleteValidator on every row of a bulk request, before
+     * anything is written or queued, when `record.bulk_table_validators` is on. Each validator gets a request built
+     * from its row (same headers, user and query, the row as the body) and the row's id, as the single-record routes
+     * give it. Errors of every failing row are collected and thrown together, keyed `items.{index}.{field}`, so the
+     * whole batch is refused with 422. Rows are validated against the database as it is before the batch.
+     *
+     * @param  array<int|string, mixed>  $items
+     * @param  'create'|'update'|'delete'|'upsert'|'mixed'  $mode
+     * @param  list<string>|null  $matchOn
+     */
+    private function validateBulkRows(Request $request, string $table, RecordTableType $tableSchema, array $items, string $mode, mixed $tenantId, ?string $legacyAction = null, ?array $matchOn = null): void
+    {
+        if (!RecordConfigService::bulkTableValidators()) {
+            return;
+        }
+
+        if (null === $tableSchema->createValidator && null === $tableSchema->updateValidator && null === $tableSchema->deleteValidator) {
+            return;
+        }
+
+        $pk     = $tableSchema->primaryKey ?? 'id';
+        $errors = [];
+
+        foreach ($items as $index => $item) {
+            if ('delete' === $mode && !is_array($item)) {
+                $item = [$pk => $item];
+            }
+
+            if (!is_array($item)) {
+                continue; // malformed rows are answered by the route's own checks
+            }
+
+            $operation = match ($mode) {
+                'mixed' => $this->recordService->determineOperation($item, $pk, $legacyAction),
+                default => $mode,
+            };
+
+            if ('upsert' === $operation) {
+                $existingId = $this->recordService->findUpsertMatch(
+                    table: $table,
+                    payload: $item,
+                    tenantId: $tenantId,
+                    matchOn: $matchOn ?? $this->recordService->resolveUpsertMatchOn($request),
+                );
+                $operation = null === $existingId ? 'create' : 'update';
+                if (null !== $existingId) {
+                    $item[$pk] ??= $existingId;
+                }
+            }
+
+            [$validator, $id] = match ($operation) {
+                'create' => [$tableSchema->createValidator, null],
+                'update' => [$tableSchema->updateValidator, $item[$pk] ?? null],
+                'delete' => [$tableSchema->deleteValidator, $item[$pk] ?? null],
+                default  => [null, null],
+            };
+
+            if (null === $validator) {
+                continue;
+            }
+
+            $row = $item;
+            unset($row['operation']);
+
+            foreach ($this->tableValidatorErrors($validator, $this->bulkRowRequest($request, $row), null === $id ? null : (string) $id) as $field => $messages) {
+                $errors[sprintf('items.%s.%s', $index, $field)] = $messages;
+            }
+        }
+
+        if ([] !== $errors) {
+            throw ValidationException::withMessages($errors);
+        }
+    }
+
+    /**
+     * A copy of the request whose input is one bulk row: same headers, user, route and query string.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private function bulkRowRequest(Request $request, array $row): Request
+    {
+        $rowRequest = $request->duplicate($request->query->all(), $row);
+        $rowRequest->setJson(new InputBag($row));
+        $rowRequest->setUserResolver($request->getUserResolver());
+        $rowRequest->setRouteResolver($request->getRouteResolver());
+
+        return $rowRequest;
+    }
+
+    /**
+     * The items of `POST {table}/bulk`, read the way RecordService::bulkRecord reads them.
+     *
+     * @return array<int|string, mixed>
+     */
+    private function mixedBulkItems(Request $request): array
+    {
+        $requestData = $request->all();
+        if (isset($requestData['items']) && is_array($requestData['items'])) {
+            return $requestData['items'];
+        }
+
+        $decoded = json_decode($request->getContent(), true);
+        if (JSON_ERROR_NONE === json_last_error() && is_array($decoded) && [] !== $decoded) {
+            return array_is_list($decoded) ? $decoded : [$decoded];
+        }
+
+        $items = $request->input('items', []);
+
+        return is_array($items) ? $items : [];
     }
 }

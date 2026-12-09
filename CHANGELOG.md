@@ -4,11 +4,18 @@ All notable changes to `record-api` will be documented in this file.
 
 ## [Unreleased]
 
-## [1.3.1] - 2026-12-10
+## [1.4.0] - 2026-12-10
+
+### Added
+- `bulk_table_validators` (`config/record.php`, env `RECORD_BULK_TABLE_VALIDATORS`): every bulk route (`bulk`, `bulk/create`, `bulk/update`, `bulk/delete`, `bulk/upsert`, sync or async) runs the table's `createValidator`, `updateValidator` or `deleteValidator` on every row, through a request built from that row, before anything is written or queued. Any failing row refuses the whole batch with `422`, errors keyed `items.{index}.{field}`. **Off by default, for compatibility: with it off, bulk writes skip the table validators entirely** (as in every earlier release), so rules that live only in a validator, such as tenant-scoped `exists` checks or delete guards, do not hold on bulk writes. Turn it on.
+- Bulk delete triggers (`bulk/delete`, and `delete` items of `POST /{table}/bulk`) receive `record` (the stored row) in `$context`, like `DELETE /{table}/{id}`.
 
 ### Fixed
 - Bulk writes called `beforeUpdate` and `beforeDelete` with a bare id as the third argument, where the single-record endpoints pass the context array. A hook typed `array $context` (the documented signature) failed with a `TypeError`, so `bulk/update`, `bulk/delete`, `bulk/upsert` and the `update`, `delete` and `upsert` items of `POST /{table}/bulk` returned `500`. They now pass `['id' => …, '<tenant column>' => …]`, plus `'item' => <row>` for updates. The row is still passed as a fourth argument to `beforeUpdate`, so hooks written against the old arguments that read it keep working; a hook that used the third argument as the id must read `$context['id']`.
 - `POST /{table}/bulk` rolled back only on an `Exception`: a PHP `Error` (such as a `TypeError`) thrown inside the batch left its database transaction open. It now rolls back on any `Throwable`, like `bulk/update` and `bulk/delete`.
+
+### Known issue (unchanged)
+- `?async=1` in the query string of `bulk/create` and `bulk/update` is read as part of the payload (`items.async must be an object`). Send the `X-Async-Process: 1` header instead.
 
 ## [1.3.0] - 2026-11-03
 

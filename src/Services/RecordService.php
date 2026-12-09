@@ -1005,7 +1005,7 @@ class RecordService
                         throw new Exception('Primary key required for delete');
                     }
 
-                    $this->executeTableTrigger($tableSchema->beforeDelete ?? null, [$request, $table, $this->bulkHookContext($item[$pk], $tenantId)]);
+                    $this->executeTableTrigger($tableSchema->beforeDelete ?? null, [$request, $table, $this->bulkHookContext($item[$pk], $tenantId) + ['record' => $this->fetchRawRecord($table, $item[$pk], $tenantId)]]);
 
                     $result = $this->deleteRecord(table: $table, id: $item[$pk], tenantId: $tenantId);
                     if ($result['affected'] > 0) {
@@ -2600,7 +2600,7 @@ class RecordService
         }
     }
 
-    private function determineOperation(array $row, string $pk, ?string $legacyAction): string
+    public function determineOperation(array $row, string $pk, ?string $legacyAction): string
     {
         if (null !== $legacyAction && '' !== $legacyAction && '0' !== $legacyAction) {
             return $legacyAction;
