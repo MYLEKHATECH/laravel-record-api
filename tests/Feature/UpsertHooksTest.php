@@ -397,9 +397,12 @@ class UpsertHooksTest extends TestCase
 
         $this->assertSame(['beforeUpdate', 'beforeCreate'], UpsertHookSpy::hooks());
 
-        [$table, $updateId, $updateItem] = UpsertHookSpy::argsOf('beforeUpdate');
+        [$table, $updateContext, $updateItem] = UpsertHookSpy::argsOf('beforeUpdate');
         $this->assertSame('products', $table);
-        $this->assertSame($id, (int) $updateId);
+        $this->assertIsArray($updateContext);
+        $this->assertSame($id, (int) $updateContext['id']);
+        $this->assertArrayHasKey('tenant_id', $updateContext);
+        $this->assertSame('Updated', $updateContext['item']['name']);
         $this->assertSame('Updated', $updateItem['name']);
 
         [$table, $createItem] = UpsertHookSpy::argsOf('beforeCreate');
@@ -480,9 +483,12 @@ class UpsertHooksTest extends TestCase
 
         $this->assertSame(['beforeUpdate', 'afterUpdate', 'beforeCreate', 'afterUpdate'], UpsertHookSpy::hooks());
 
-        [$table, $updateId, $updateItem] = UpsertHookSpy::argsOf('beforeUpdate');
+        [$table, $updateContext, $updateItem] = UpsertHookSpy::argsOf('beforeUpdate');
         $this->assertSame('products', $table);
-        $this->assertSame($id, (int) $updateId);
+        $this->assertIsArray($updateContext);
+        $this->assertSame($id, (int) $updateContext['id']);
+        $this->assertArrayHasKey('tenant_id', $updateContext);
+        $this->assertSame('Updated', $updateContext['item']['name']);
         $this->assertSame('Updated', $updateItem['name']);
 
         [$table, $createItem] = UpsertHookSpy::argsOf('beforeCreate');

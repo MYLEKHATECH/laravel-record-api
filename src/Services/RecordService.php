@@ -983,7 +983,7 @@ class RecordService
                     $id = $item[$pk];
                     unset($item[$pk]);
 
-                    $this->executeTableTrigger($tableSchema->beforeUpdate ?? null, [$request, $table, $id, $item]);
+                    $this->executeTableTrigger($tableSchema->beforeUpdate ?? null, [$request, $table, $this->bulkHookContext($id, $tenantId, $item), $item]);
 
                     $result = $this->updateRecord(table: $table, id: $id, payload: $item, tenantId: $tenantId);
                     if ($result['updated'] > 0) {
@@ -1005,7 +1005,7 @@ class RecordService
                         throw new Exception('Primary key required for delete');
                     }
 
-                    $this->executeTableTrigger($tableSchema->beforeDelete ?? null, [$request, $table, $item[$pk]]);
+                    $this->executeTableTrigger($tableSchema->beforeDelete ?? null, [$request, $table, $this->bulkHookContext($item[$pk], $tenantId) + ['record' => $this->fetchRawRecord($table, $item[$pk], $tenantId)]]);
 
                     $result = $this->deleteRecord(table: $table, id: $item[$pk], tenantId: $tenantId);
                     if ($result['affected'] > 0) {
@@ -1029,7 +1029,7 @@ class RecordService
                     if (null === $existingId) {
                         $this->executeTableTrigger($tableSchema->beforeCreate ?? null, [$request, $table, $item]);
                     } else {
-                        $this->executeTableTrigger($tableSchema->beforeUpdate ?? null, [$request, $table, $existingId, $item]);
+                        $this->executeTableTrigger($tableSchema->beforeUpdate ?? null, [$request, $table, $this->bulkHookContext($existingId, $tenantId, $item), $item]);
                     }
 
                     $result = $this->upsertRecord($request, $table, $item, $tenantId, $matchOn);
@@ -1084,11 +1084,30 @@ class RecordService
                 'data' => $consolidatedData,
                 'meta' => ['affected' => count($consolidatedData)], // Matches Controller logic
             ];
-        } catch (Exception $exception) {
+        } catch (Throwable $throwable) {
+            // Throwable, not Exception: an Error (e.g. a TypeError) must not leave the batch's transaction open
             DB::rollBack();
 
-            throw $exception;
+            throw $throwable;
         }
+    }
+
+    /**
+     * The context array a bulk row's beforeUpdate / beforeDelete hook receives: the same keys as the single-record
+     * path (`id`, the tenant column) plus, for an update, the row as `item`. The row is still passed as a fourth
+     * argument for hooks written against 1.3.0 and earlier.
+     *
+     * @param  array<string, mixed>|null  $item
+     * @return array<string, mixed>
+     */
+    public function bulkHookContext(mixed $id, mixed $tenantId, ?array $item = null): array
+    {
+        $context = ['id' => $id, RecordConfigService::tenantColumn() => $tenantId];
+        if (null !== $item) {
+            $context['item'] = $item;
+        }
+
+        return $context;
     }
 
     protected function callCustomAuditLogger(
@@ -2581,7 +2600,7 @@ class RecordService
         }
     }
 
-    private function determineOperation(array $row, string $pk, ?string $legacyAction): string
+    public function determineOperation(array $row, string $pk, ?string $legacyAction): string
     {
         if (null !== $legacyAction && '' !== $legacyAction && '0' !== $legacyAction) {
             return $legacyAction;

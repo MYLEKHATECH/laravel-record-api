@@ -51,6 +51,12 @@ class RecordConfigService
         return (int) config('record.bulk_max', 1000);
     }
 
+    /** Whether the bulk routes run each row through the table's create/update/delete validators. */
+    public static function bulkTableValidators(): bool
+    {
+        return (bool) config('record.bulk_table_validators', false);
+    }
+
     public static function cacheEnabled(): bool
     {
         return (bool) config('record.cache.enabled', false);

@@ -606,6 +606,11 @@ return [
     'limit_max' => 10000,
     'bulk_max' => 1000,
 
+    // Run createValidator / updateValidator / deleteValidator on every row of every bulk route (422 on any
+    // failing row, nothing written). Off by default for compatibility: with it OFF, bulk writes skip the
+    // table validators entirely. Turn it on.
+    'bulk_table_validators' => env('RECORD_BULK_TABLE_VALIDATORS', false),
+
     // Relationship nesting limit
     'max_depth' => 10,
 
